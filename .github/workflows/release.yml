@@ -23,11 +23,11 @@ jobs:
       - run: python vrs_cat.py --selftest
       - name: build (Linux / Windows single file)
         if: runner.os != 'macOS'
-        run: pyinstaller --onefile --windowed --name vrs-cat --collect-data tzdata vrs_cat.py
+        run: pyinstaller --onefile --windowed --name vrs-cat --collect-data tzdata --add-data assets:assets vrs_cat.py
       - name: build (macOS app)
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --windowed --name "VRS Cat" --collect-data tzdata --osx-bundle-identifier io.github.sagwl96.vrscat vrs_cat.py
+          pyinstaller --windowed --name "VRS Cat" --collect-data tzdata --add-data assets:assets --osx-bundle-identifier io.github.sagwl96.vrscat vrs_cat.py
           plutil -insert LSUIElement -bool true "dist/VRS Cat.app/Contents/Info.plist"  # no Dock icon
           codesign --force --deep -s - "dist/VRS Cat.app"
           ditto -c -k --keepParent "dist/VRS Cat.app" vrs-cat-macos.zip

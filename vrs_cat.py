@@ -126,70 +126,26 @@ def run_app():
     from PySide6.QtWidgets import (QApplication, QWidget, QMenu, QSystemTrayIcon, QDialog, QFormLayout,
                                    QComboBox, QSpinBox, QDialogButtonBox)
 
-    INK, FUR, FUR2, PINK = QColor("#5b3a29"), QColor("#ffbe76"), QColor("#fff1dc"), QColor("#ff8fab")
-    CW, CH = 140, 105  # cat box
+    INK = QColor("#5b3a29")
+    CW, CH = 200, 130  # cat box; sprites are 462x300 (2x for sharp HiDPI)
+    ASSETS = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets")
+    SPR = {}  # filled once QApplication exists
 
     def draw_cat(p, t, awake, alert):
-        p.setRenderHint(QPainter.Antialiasing)
-        breath = 1 + 0.03 * math.sin(t * 2.2) if not awake else 1
-        bounce = abs(math.sin(t * 7)) * 7 if alert else 0
-        # tail (behind body): curls around when asleep, wags when awake
-        wag = math.sin(t * 6) * 10 if awake else math.sin(t * 0.8) * 2
-        tail = QPainterPath(QPointF(100, 88))
-        tail.cubicTo(QPointF(130, 92), QPointF(128, 62 + wag), QPointF(114, 50 + wag))
-        for pen in (QPen(INK, 14, c=Qt.RoundCap), QPen(FUR, 9, c=Qt.RoundCap)):
-            p.setPen(pen); p.setBrush(Qt.NoBrush); p.drawPath(tail)
-        p.setPen(QPen(INK, 2.5))
-        # loaf body, breathing
-        bh = 50 * breath
-        p.setBrush(FUR); p.drawRoundedRect(QRectF(18, 100 - bh, 92, bh - 1), 26, 26)
-        p.setBrush(FUR2)
-        for x in (34, 58):
-            p.drawEllipse(QRectF(x, 90, 20, 11))  # paws
-        hx, hy = 48, 50 - bounce + (bh - 50) * -0.5
-        # ears, then head over their base
-        for sx in (-1, 1):
-            p.setBrush(FUR); p.drawPolygon(QPolygonF([QPointF(hx + sx * 29, hy - 10), QPointF(hx + sx * 23, hy - 40), QPointF(hx + sx * 5, hy - 22)]))
-            p.setBrush(PINK); p.setPen(Qt.NoPen)
-            p.drawPolygon(QPolygonF([QPointF(hx + sx * 24, hy - 16), QPointF(hx + sx * 22, hy - 32), QPointF(hx + sx * 11, hy - 22)]))
-            p.setPen(QPen(INK, 2.5))
-        p.setBrush(FUR); p.drawEllipse(QRectF(hx - 33, hy - 27, 66, 54))
-        p.setPen(QPen(QColor("#e8954a"), 3, c=Qt.RoundCap))  # forehead stripes
-        for dx in (-7, 0, 7):
-            p.drawLine(QPointF(hx + dx, hy - 25), QPointF(hx + dx * 0.8, hy - 17))
-        # face
-        p.setPen(Qt.NoPen); p.setBrush(QColor(255, 143, 171, 110))
-        p.drawEllipse(QRectF(hx - 27, hy + 6, 11, 7)); p.drawEllipse(QRectF(hx + 16, hy + 6, 11, 7))
-        p.setPen(QPen(INK, 2.5, c=Qt.RoundCap)); p.setBrush(Qt.NoBrush)
-        blink = (t % 3.7) < 0.13
-        for ex in (hx - 13, hx + 13):
-            if not awake:
-                p.drawArc(QRectF(ex - 6, hy - 3, 12, 8), 180 * 16, 180 * 16)  # sleepy u
-            elif blink:
-                p.drawLine(QPointF(ex - 5, hy + 1), QPointF(ex + 5, hy + 1))
-            else:
-                p.setPen(Qt.NoPen); p.setBrush(INK); p.drawEllipse(QRectF(ex - 5, hy - 5, 10, 12))
-                p.setBrush(Qt.white); p.drawEllipse(QRectF(ex - 2, hy - 3, 4, 4))
-                p.setPen(QPen(INK, 2.5, c=Qt.RoundCap)); p.setBrush(Qt.NoBrush)
-        p.setBrush(PINK); p.drawPolygon(QPolygonF([QPointF(hx - 3.5, hy + 7), QPointF(hx + 3.5, hy + 7), QPointF(hx, hy + 11)]))
-        p.setBrush(Qt.NoBrush)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        frame = "meow" if alert and (t * 1.6) % 1 < 0.55 else "awake" if awake else "sleep"
+        breath = 0 if awake else 0.012 * math.sin(t * 2.2)  # chest rises, paws stay on the ground
+        bounce = abs(math.sin(t * 7)) * 5 if alert else 0
+        p.drawPixmap(QRectF(0, -CH * breath - bounce, CW, CH * (1 + breath)), SPR[frame], QRectF(SPR[frame].rect()))
+        p.setFont(QFont("Sans", 15, QFont.Black))
         if alert:
-            p.setBrush(QColor("#ff6f91")); p.drawEllipse(QRectF(hx - 5, hy + 12, 10, 9))  # meow!
-        else:
-            p.drawArc(QRectF(hx - 6, hy + 8, 6, 6), 180 * 16, 180 * 16); p.drawArc(QRectF(hx, hy + 8, 6, 6), 180 * 16, 180 * 16)
-        p.setPen(QPen(INK, 1.4))
-        for sx in (-1, 1):
-            for dy in (-2, 3):
-                p.drawLine(QPointF(hx + sx * 20, hy + 9 + dy / 2), QPointF(hx + sx * 38, hy + 6 + dy * 1.5))
-        p.setFont(QFont("Sans", 13, QFont.Black))
-        if alert:
-            p.setPen(QPen(QColor("#ff4d6d"))); p.drawText(QPointF(hx + 36, hy - 22 - bounce), "!")
+            p.setPen(QColor("#ff4d6d")); p.drawText(QPointF(92, 14 - bounce), "!")
         elif not awake:
             for i in range(3):  # floating z z Z
                 ph = (t * 0.35 + i / 3) % 1
-                c = QColor(INK); c.setAlphaF(1 - ph); p.setPen(c)
-                p.setFont(QFont("Sans", 8 + i * 2, QFont.Bold))
-                p.drawText(QPointF(hx + 30 + ph * 14, hy - 22 - ph * 30), "z")
+                c = QColor("white"); c.setAlphaF(1 - ph); p.setPen(c)
+                p.setFont(QFont("Sans", 9 + i * 2, QFont.Bold))
+                p.drawText(QPointF(88 + ph * 14, 22 - ph * 22), "z")
 
     class Fetcher(QObject):
         done = Signal(object, object)
@@ -236,7 +192,7 @@ def run_app():
             conf["lead"] = self.lead.value()
 
     class Cat(QWidget):
-        W, H = 280, 205
+        W, H = 300, 235
 
         def __init__(self):
             super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -257,8 +213,10 @@ def run_app():
                              (None, None), ("👋  Quit", QApplication.quit)):
                 if text: self.menu.addAction(QAction(text, self.menu, triggered=fn))
                 else: self.menu.addSeparator()
-            pm = QPixmap(64, 64); pm.fill(Qt.transparent)
-            p = QPainter(pm); p.translate(-4, 8); p.scale(0.55, 0.55); draw_cat(p, 0, True, False); p.end()
+            for f in ("sleep", "awake", "meow"):
+                SPR[f] = QPixmap(os.path.join(ASSETS, f + ".png"))
+                assert not SPR[f].isNull(), f"missing {ASSETS}/{f}.png"
+            pm = SPR["awake"].copy(0, 0, 225, 225).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)  # the face
             QApplication.setWindowIcon(QIcon(pm))
             self.tray = QSystemTrayIcon(QIcon(pm)); self.tray.setContextMenu(self.menu)
             self.tray.setToolTip("VRS Cat"); self.tray.activated.connect(
@@ -346,10 +304,12 @@ def run_app():
             region = QRegion(QRect(self.W - CW, self.H - CH - 8, CW, CH + 8))
             if time.monotonic() < self.bubble_until:
                 br = p.fontMetrics().boundingRect(QRect(0, 0, self.W - 40, 200), Qt.TextWordWrap, self.bubble)
-                r = QRectF(self.W - br.width() - 34, self.H - CH - br.height() - 22, br.width() + 26, br.height() + 18)
+                bw = br.width() + 26
+                r = QRectF(min(self.W - CW, self.W - 4 - bw), self.H - CH - br.height() - 22, bw, br.height() + 18)
+                hx = self.W - CW + 48  # tip points at the cat's head
                 region |= QRegion(r.toAlignedRect().adjusted(-2, -2, 2, 14))
                 p.setPen(QPen(INK, 2.5)); p.setBrush(QColor("#fff7fa") if not alert else QColor("#ffe3ec"))
-                tip = QPolygonF([QPointF(self.W - 95, r.bottom() - 1), QPointF(self.W - 72, r.bottom() - 1), QPointF(self.W - 82, r.bottom() + 11)])
+                tip = QPolygonF([QPointF(hx - 10, r.bottom() - 1), QPointF(hx + 10, r.bottom() - 1), QPointF(hx, r.bottom() + 11)])
                 path = QPainterPath(); path.addRoundedRect(r, 14, 14); path.addPolygon(tip)
                 p.drawPath(path.simplified())
                 p.setPen(INK); p.drawText(r.adjusted(13, 9, -13, -9), Qt.TextWordWrap, self.bubble)

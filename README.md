@@ -61,6 +61,11 @@ but you must request access by email and sign an agreement first.
 This is an unofficial hobby project. It is **not** made by or affiliated with VRS, VRR or
 go.Rheinland. Departure times may be wrong; check the official timetable when it matters.
 
+## Cat pictures
+
+The cat photos in `assets/` are AI-generated (Qwen-Image) with the background removed (BiRefNet).
+They are released under the same MIT license as the code.
+
 ## Check
 
 ```bash
