@@ -9,12 +9,13 @@ with real-time delays. No API key. It polls once a minute only.
 Run: uv run vrs_cat.py        Self-check (no Qt needed): python3 vrs_cat.py --selftest
 Right-click the cat (or the tray icon) for settings. Drag the cat to move it.
 """
-import json, math, os, sys, threading, time, urllib.parse, urllib.request
+import difflib, functools, json, math, os, re, sys, threading, time, unicodedata, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 EFA = "https://efa.vrr.de/standard/"
 CONF = os.path.expanduser("~/.config/vrs-cat.json")
+ASSETS = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets")
 BERLIN = ZoneInfo("Europe/Berlin")
 FETCH_EVERY_MS = 60_000
 
@@ -31,6 +32,36 @@ def efa(endpoint, **params):
 def find_stops(text):
     locs = efa("XML_STOPFINDER_REQUEST", type_sf="any", name_sf=text).get("locations", [])
     return [(l["id"], l["name"]) for l in locs if l.get("type") == "stop"][:12]
+
+
+def fold(s):
+    """'Köln, Hauptstraße' -> ['koln', 'hauptstr']: spelling variants people type must compare equal."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c))
+    for a, b in (("oe", "o"), ("ue", "u"), ("ae", "a"), ("strasse", "str")):
+        s = s.replace(a, b)
+    return re.findall(r"[a-z0-9]+", s)
+
+
+@functools.lru_cache(maxsize=1)
+def load_stops():
+    """All VRS stops [(id, name, folded words)], biggest first. Built by tools/build_stops.py."""
+    long = {"hbf": ["hauptbahnhof"], "bf": ["bahnhof"]}  # people type either form
+    with open(os.path.join(ASSETS, "stops.tsv"), encoding="utf-8") as f:
+        return [(sid, name, [x for w in fold(name) for x in [w, *long.get(w, [])]]) for sid, name in (line.rstrip("\n").split("\t") for line in f)]
+
+
+def suggest(text, limit=12):
+    """Stop names for partly typed or misspelled text: word starts, then word parts, then similar words."""
+    typed = fold(text)
+    if not typed: return []
+    words = {w for _, _, ws in load_stops() for w in ws}
+    similar = lambda t, w: w.startswith(t) or len(t) > 2 and difflib.SequenceMatcher(None, t, w[:len(t) + 1]).ratio() >= 0.75
+    found = []
+    for match in (lambda t, w: w.startswith(t), lambda t, w: t in w, similar):
+        hits = [{w for w in words if match(t, w)} for t in typed]
+        found += [name for _, name, ws in load_stops() if name not in found and all(h.intersection(ws) for h in hits)]
+        if len(found) >= limit: break
+    return found[:limit]
 
 
 def iso(s):
@@ -92,6 +123,10 @@ def selftest():
     assert in_window("16:30", "16:00", "19:00") and not in_window("09:00", "16:00", "19:00") and not in_window("19:00", "16:00", "19:00")
     assert in_window("23:30", "22:00", "02:00") and in_window("01:00", "22:00", "02:00") and not in_window("12:00", "22:00", "02:00")
     assert in_window("09:00", "00:00", "00:00")
+    for text, want in (("koln neum", "Köln Neumarkt"), ("Koeln, Neumarkt", "Köln Neumarkt"), ("numarkt köln", "Köln Neumarkt"),
+                       ("bonn haupt", "Bonn Hbf"), ("sigburg bf", "Siegburg Bf")):
+        assert want in suggest(text), (text, suggest(text))
+    assert suggest("") == suggest("qqqqqq") == []
     global CONF
     import tempfile
     CONF = os.path.join(tempfile.mkdtemp(), "c.json")
@@ -133,15 +168,14 @@ def save_conf(conf):
 def run_app():
     if os.environ.get("XDG_SESSION_TYPE") == "wayland":
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")  # Wayland forbids placing / always-on-top; XWayland allows it
-    from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QRect, QObject, Signal, QTime
+    from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QRect, QObject, Signal, QTime, QStringListModel
     from PySide6.QtGui import (QPainter, QColor, QPen, QPainterPath, QPolygonF, QFont, QIcon,
                                QPixmap, QRegion, QAction, QGuiApplication)
     from PySide6.QtWidgets import (QApplication, QWidget, QMenu, QSystemTrayIcon, QDialog, QFormLayout,
-                                   QComboBox, QSpinBox, QDialogButtonBox, QTimeEdit, QHBoxLayout, QLabel, QWidget as QW)
+                                   QLineEdit, QCompleter, QSpinBox, QDialogButtonBox, QTimeEdit, QHBoxLayout, QLabel, QWidget as QW)
 
     INK = QColor("#5b3a29")
     CW, CH = 200, 130  # cat box; sprites are 462x300 (2x for sharp HiDPI)
-    ASSETS = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets")
     SPR = {}  # filled once QApplication exists
 
     def draw_cat(p, t, awake, alert):
@@ -168,17 +202,22 @@ def run_app():
             super().__init__()
             self.setWindowTitle("VRS Cat settings 🐾")
             self.setStyleSheet("QDialog{background:#fff4f8} QLabel{color:#7a5866;font-weight:bold}"
-                               "QComboBox,QSpinBox,QTimeEdit{padding:5px;border:2px solid #ffd0de;border-radius:9px;background:white;min-width:260px}"
+                               "QLineEdit,QSpinBox,QTimeEdit{padding:5px;border:2px solid #ffd0de;border-radius:9px;background:white;min-width:260px}"
                                "QPushButton{background:#ff8fab;color:white;border:none;border-radius:9px;padding:6px 16px;font-weight:bold}")
             form = QFormLayout(self)
-            self.boxes = {}
+            self.boxes, self.ids = {}, {name: sid for sid, name, _ in load_stops()}
             for key, label in (("origin", "From my stop"), ("dest", "To")):
-                cb = QComboBox(editable=True)
-                cb.lineEdit().setPlaceholderText("type a stop, press Enter 🔍")
+                box = QLineEdit(placeholderText="start typing, e.g. koln neum… 🔍")
                 if conf[key]:
-                    cb.addItem(conf[key]["name"], conf[key]["id"])
-                cb.lineEdit().returnPressed.connect(lambda cb=cb: self.search(cb))
-                form.addRow(label, cb); self.boxes[key] = cb
+                    self.ids[conf[key]["name"]] = conf[key]["id"]; box.setText(conf[key]["name"])
+                comp = QCompleter(QStringListModel(box), box)
+                comp.setCompletionMode(QCompleter.UnfilteredPopupCompletion)  # suggest() already filters
+                box.setCompleter(comp)
+                box.textEdited.connect(lambda text, comp=comp: comp.model().setStringList(suggest(text)))
+                box.returnPressed.connect(lambda box=box: self.search_online(box))
+                form.addRow(label, box); self.boxes[key] = box
+            self.hint = QLabel("Pick your stop from the list. Not there? Press Enter to search online.")
+            form.addRow("", self.hint)
             self.lead = QSpinBox(minimum=1, maximum=60, value=conf["lead"], suffix=" min before")
             form.addRow("Wake me", self.lead)
             row = QW(); h = QHBoxLayout(row); h.setContentsMargins(0, 0, 0, 0)
@@ -191,23 +230,31 @@ def run_app():
             bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
             form.addRow(bb)
 
-        def search(self, cb):
-            text = cb.currentText().strip()
-            if not text: return
+        def keyPressEvent(self, e):
+            if e.key() not in (Qt.Key_Return, Qt.Key_Enter): super().keyPressEvent(e)  # Enter searches, it must not press OK
+
+        def search_online(self, box):
+            text = box.text().strip()
+            if not text or text in self.ids: return
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try: res = find_stops(text)
-            except Exception: res = []
+            except Exception: return self.hint.setText("😿 I can't reach the bus server.")
             finally: QApplication.restoreOverrideCursor()
-            cb.clear()
-            for sid, name in res: cb.addItem(name, sid)
-            if res: cb.showPopup()
-            else: cb.setEditText(text + "  😿 not found")
+            if not res: return self.hint.setText(f"😿 No stop found for “{text}”.")
+            self.ids.update((name, sid) for sid, name in res)
+            box.completer().model().setStringList([name for _, name in res]); box.completer().complete()
+
+        def accept(self):
+            for box in self.boxes.values():
+                if box.text().strip() and box.text().strip() not in self.ids:  # never guess, never silently keep the old stop
+                    self.hint.setText(f"☝️ Pick “{box.text().strip()}” from the list first."); box.setFocus()
+                    box.completer().model().setStringList(suggest(box.text())); return box.completer().complete()
+            super().accept()
 
         def result_conf(self, conf):
-            for key, cb in self.boxes.items():
-                # typed-but-not-searched text has no id: keep the old stop
-                if cb.currentData() and cb.currentText() == cb.itemText(cb.currentIndex()):
-                    conf[key] = {"id": cb.currentData(), "name": cb.currentText()}
+            for key, box in self.boxes.items():
+                name = box.text().strip()
+                conf[key] = {"id": self.ids[name], "name": name} if name else None
             conf["lead"] = self.lead.value()
             conf["start"], conf["end"] = self.start.time().toString("HH:mm"), self.end.time().toString("HH:mm")
 

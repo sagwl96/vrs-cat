@@ -34,7 +34,9 @@ uv run vrs_cat.py
 ![Settings window](docs/settings.png)
 
 1. **Right-click the cat** (or its tray icon) → **Settings…**
-2. Type your stop, press **Enter**, and pick it from the list. Do the same for the destination.
+2. Start to type your stop and pick it from the list that appears. Umlauts and exact spelling do not
+   matter: `koln neum` finds Köln Neumarkt and `siegbrg` finds Siegburg Bf. Do the same for the
+   destination. If a stop is not in the list, press **Enter** to search online.
 3. Set **Wake me … min before**.
 4. Set **Only between … to …**, for example 16:00 to 19:00. Outside these hours the cat only
    sleeps: no alerts and no server requests. Use the same time twice (for example 00:00 to 00:00)
@@ -60,6 +62,10 @@ Linux: your desktop's "Startup Applications").
 
 The cat asks the public timetable server `efa.vrr.de` (EFA), which covers all of NRW
 including the VRS area, once a minute. No account or API key is needed.
+
+The stop suggestions come from `assets/stops.tsv`, made from the
+[VRS open data](https://www.vrs.de/fuer-unternehmen/open-data-service) (Data licence Germany – Zero 2.0).
+To update it, download the GTFS file there and run `python3 tools/build_stops.py google_transit_goR.zip`.
 
 VRS also has an [official API](https://www.vrs.de/fuer-unternehmen/open-data-service),
 but you must request access by email and sign an agreement first.
