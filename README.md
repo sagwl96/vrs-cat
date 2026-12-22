@@ -8,6 +8,8 @@ and tells you, a few minutes early, so you have time to pack up and walk to the 
 - Live departures with real-time delays, for every stop in the VRS area (Köln, Bonn,
   Rhein-Sieg, …) and the rest of NRW.
 - You choose your stop, your destination and how many minutes before the bus to wake you.
+- Active hours: it only wakes you when you want (for example 16:00 to 19:00), not when you
+  arrive at the office in the morning.
 - Works on Windows, macOS and Linux.
 
 ## Download and run
@@ -33,14 +35,18 @@ uv run vrs_cat.py
 
 1. **Right-click the cat** (or its tray icon) → **Settings…**
 2. Type your stop, press **Enter**, and pick it from the list. Do the same for the destination.
-3. Set **Wake me … min before**, then click **OK**.
+3. Set **Wake me … min before**.
+4. Set **Only between … to …**, for example 16:00 to 19:00. Outside these hours the cat only
+   sleeps: no alerts and no server requests. Use the same time twice (for example 00:00 to 00:00)
+   for all day. A window like 22:00 to 02:00 goes past midnight.
+5. Click **OK**.
 
 | You do | The cat does |
 |---|---|
 | Nothing | It sleeps 💤 |
 | Your bus is due | It wakes up, says which bus leaves in how many minutes, and sends a notification |
 | Click it during an alert | "Have a good trip!", then it sleeps again |
-| Click it at other times | It shows the next 3 buses |
+| Click it at other times | It shows the next 3 buses (outside active hours it also says "Off duty") |
 | Drag it | It moves (and remembers where) |
 | Right-click it | Menu: next buses, settings, quit |
 

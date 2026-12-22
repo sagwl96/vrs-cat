@@ -74,6 +74,12 @@ def due(dep, now, lead_min):
     return 0 < (dep - now).total_seconds() <= lead_min * 60
 
 
+def in_window(hm, start, end):
+    """Is local time "HH:MM" inside the active window? start == end means all day; start > end crosses midnight."""
+    if start == end: return True
+    return start <= hm < end if start < end else hm >= start or hm < end
+
+
 def selftest():
     fx = {"journeys": [
         {"legs": [{"transportation": {"product": {"class": 100, "name": "footpath"}}, "origin": {"departureTimePlanned": "2026-12-22T11:05:00Z"}}]},
@@ -83,18 +89,21 @@ def selftest():
     assert len(trips) == 1 and trips[0][2] == "601" and trips[0][0].minute == 18, trips
     now = datetime(2026, 12, 22, 11, 12, tzinfo=timezone.utc)
     assert due(trips[0][0], now, 6) and not due(trips[0][0], now, 5) and not due(trips[0][0], trips[0][0], 5)
+    assert in_window("16:30", "16:00", "19:00") and not in_window("09:00", "16:00", "19:00") and not in_window("19:00", "16:00", "19:00")
+    assert in_window("23:30", "22:00", "02:00") and in_window("01:00", "22:00", "02:00") and not in_window("12:00", "22:00", "02:00")
+    assert in_window("09:00", "00:00", "00:00")
     global CONF
     import tempfile
     CONF = os.path.join(tempfile.mkdtemp(), "c.json")
     open(CONF, "w").write('{"lead": "999", "pos": "x", "origin": {"id": 1}}')
-    assert load_conf() == {"origin": None, "dest": None, "lead": 5, "pos": None}
+    assert load_conf() == {"origin": None, "dest": None, "lead": 5, "pos": None, "start": "00:00", "end": "00:00"}
     save_conf({"origin": {"id": "a", "name": "A"}, "dest": None, "lead": 7, "pos": [1, 2]})
     assert load_conf()["lead"] == 7 and load_conf()["origin"]["id"] == "a"
     print("selftest ok")
 
 
 def load_conf():
-    conf = {"origin": None, "dest": None, "lead": 5, "pos": None}
+    conf = {"origin": None, "dest": None, "lead": 5, "pos": None, "start": "00:00", "end": "00:00"}
     try:
         with open(CONF, encoding="utf-8") as f:
             c = json.load(f)
@@ -105,6 +114,10 @@ def load_conf():
     if stop(c.get("dest")): conf["dest"] = c["dest"]
     if isinstance(c.get("lead"), int) and 1 <= c["lead"] <= 60: conf["lead"] = c["lead"]
     if isinstance(c.get("pos"), list) and len(c["pos"]) == 2 and all(isinstance(x, int) for x in c["pos"]): conf["pos"] = c["pos"]
+    for k in ("start", "end"):
+        v = c.get(k)
+        if isinstance(v, str) and len(v) == 5 and v[2] == ":" and v[:2].isdigit() and v[3:].isdigit() and v < "24:00" and v[3:] < "60":
+            conf[k] = v
     return conf
 
 
@@ -120,11 +133,11 @@ def save_conf(conf):
 def run_app():
     if os.environ.get("XDG_SESSION_TYPE") == "wayland":
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")  # Wayland forbids placing / always-on-top; XWayland allows it
-    from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QRect, QObject, Signal
+    from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QRect, QObject, Signal, QTime
     from PySide6.QtGui import (QPainter, QColor, QPen, QPainterPath, QPolygonF, QFont, QIcon,
                                QPixmap, QRegion, QAction, QGuiApplication)
     from PySide6.QtWidgets import (QApplication, QWidget, QMenu, QSystemTrayIcon, QDialog, QFormLayout,
-                                   QComboBox, QSpinBox, QDialogButtonBox)
+                                   QComboBox, QSpinBox, QDialogButtonBox, QTimeEdit, QHBoxLayout, QLabel, QWidget as QW)
 
     INK = QColor("#5b3a29")
     CW, CH = 200, 130  # cat box; sprites are 462x300 (2x for sharp HiDPI)
@@ -155,7 +168,7 @@ def run_app():
             super().__init__()
             self.setWindowTitle("VRS Cat settings 🐾")
             self.setStyleSheet("QDialog{background:#fff4f8} QLabel{color:#7a5866;font-weight:bold}"
-                               "QComboBox,QSpinBox{padding:5px;border:2px solid #ffd0de;border-radius:9px;background:white;min-width:260px}"
+                               "QComboBox,QSpinBox,QTimeEdit{padding:5px;border:2px solid #ffd0de;border-radius:9px;background:white;min-width:260px}"
                                "QPushButton{background:#ff8fab;color:white;border:none;border-radius:9px;padding:6px 16px;font-weight:bold}")
             form = QFormLayout(self)
             self.boxes = {}
@@ -168,6 +181,12 @@ def run_app():
                 form.addRow(label, cb); self.boxes[key] = cb
             self.lead = QSpinBox(minimum=1, maximum=60, value=conf["lead"], suffix=" min before")
             form.addRow("Wake me", self.lead)
+            row = QW(); h = QHBoxLayout(row); h.setContentsMargins(0, 0, 0, 0)
+            self.start, self.end = (QTimeEdit(QTime.fromString(conf[k], "HH:mm"), displayFormat="HH:mm") for k in ("start", "end"))
+            for w in (self.start, self.end): w.setStyleSheet("min-width:70px")
+            h.addWidget(self.start); h.addWidget(QLabel("to")); h.addWidget(self.end)
+            form.addRow("Only between", row)
+            form.addRow("", QLabel("Same time twice = all day. The cat sleeps outside these hours."))
             bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
             bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
             form.addRow(bb)
@@ -190,6 +209,7 @@ def run_app():
                 if cb.currentData() and cb.currentText() == cb.itemText(cb.currentIndex()):
                     conf[key] = {"id": cb.currentData(), "name": cb.currentText()}
             conf["lead"] = self.lead.value()
+            conf["start"], conf["end"] = self.start.time().toString("HH:mm"), self.end.time().toString("HH:mm")
 
     class Cat(QWidget):
         W, H = 300, 235
@@ -200,7 +220,7 @@ def run_app():
             self.resize(self.W, self.H)
             self.conf = load_conf()
             self.trips, self.err, self.notified = [], None, set()
-            self.alert_key, self.bubble, self.bubble_until = None, "", 0
+            self.alert_key, self.bubble, self.bubble_until, self.show_after = None, "", 0, False
             self.t0, self.press = time.monotonic(), None
             ag = QGuiApplication.primaryScreen().availableGeometry()
             pos = QPoint(*self.conf["pos"]) if self.conf["pos"] else None
@@ -211,7 +231,7 @@ def run_app():
             self.menu = QMenu()
             for text, fn in (("🚌  Next buses", self.show_next), ("⚙️  Settings…", self.open_settings),
                              (None, None), ("👋  Quit", QApplication.quit)):
-                if text: self.menu.addAction(QAction(text, self.menu, triggered=fn))
+                if text: self.menu.addAction(QAction(text, self.menu, triggered=lambda _=False, fn=fn: fn()))  # Qt passes 'checked'; don't let it become fetched=True
                 else: self.menu.addSeparator()
             for f in ("sleep", "awake", "meow"):
                 SPR[f] = QPixmap(os.path.join(ASSETS, f + ".png"))
@@ -238,8 +258,11 @@ def run_app():
         def route(self):
             return self.conf["origin"]["id"], self.conf["dest"]["id"]
 
-        def refresh(self):
-            if not self.ready(): return
+        def on_duty(self):
+            return in_window(datetime.now().strftime("%H:%M"), self.conf["start"], self.conf["end"])
+
+        def refresh(self, force=False):
+            if not self.ready() or not (force or self.on_duty()): return  # off duty: no server requests
             route = self.route()
             def work():
                 try: self.fetcher.done.emit(route, (next_trips(*route), None))
@@ -251,10 +274,11 @@ def run_app():
             trips, self.err = result
             if trips is not None: self.trips = trips
             self.check()
+            if self.show_after: self.show_after = False; self.show_next(fetched=True)
 
         def check(self):
             now = datetime.now(timezone.utc)
-            for dep, planned, line, _ in self.trips:
+            for dep, planned, line, _ in self.trips if self.on_duty() else []:
                 if due(dep, now, self.conf["lead"]) and (line, planned) not in self.notified:
                     # buses already inside the window count as told, so the alert stays on the soonest
                     self.notified |= {(t[2], t[1]) for t in self.trips if due(t[0], now, self.conf["lead"])}
@@ -276,13 +300,17 @@ def run_app():
             self.bubble, self.bubble_until = text, time.monotonic() + seconds
             self.update()
 
-        def show_next(self):
+        def show_next(self, fetched=False):
             now = datetime.now(timezone.utc)
             up = [t for t in self.trips if t[0] > now][:3]
+            if self.ready() and not self.on_duty() and not fetched:
+                self.show_after = True; self.refresh(force=True)  # off duty: no polling, so fetch now, then answer
+                return self.say("Let me check… 🐾", 15)
             if not self.ready(): text = "Right-click me to set your stops 🐾"
             elif self.err and not up: text = "😿 I can't reach the bus server"
             elif not up: text = "No buses soon… 💤"
             else: text = "\n".join(f"🚌 {l}  {d.astimezone():%H:%M}{f' (+{int((d - p).total_seconds() // 60)})' if d > p + timedelta(seconds=59) else ''}  · in {self.mins(d)} min" for d, p, l, _ in up)
+            if self.ready() and not self.on_duty(): text = f"😴 Off duty until {self.conf['start']}\n" + text
             self.say(text, 8)
 
         def open_settings(self):
